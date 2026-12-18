@@ -197,7 +197,12 @@ hidpilot platform mechanical linux             # key layout (same as Fn+O / Fn+P
 hidpilot host master                           # Easy-Switch hosts
 hidpilot host master 2                         # switch to host 2
 hidpilot buttons master                        # reprogrammable buttons
+hidpilot app                                   # the Orbit app's settings
+hidpilot app --open-on-login off               # at login, tray only (the default)
+hidpilot app --autostart on --language pt-BR
 ```
+
+`hidpilot-gui --tray` starts the app in the tray without opening the window.
 
 Devices are picked by list number or by any part of their name.
 

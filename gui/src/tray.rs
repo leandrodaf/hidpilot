@@ -109,11 +109,15 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
     let _ = w.show();
     let _ = w.unminimize();
     // GTK's own focus request carries timestamp 0, which GNOME refuses; ask as a pager.
+    // On its own thread: the window shows up on the X server only once this (main)
+    // thread goes back to GTK, and activate waits for it.
     #[cfg(target_os = "linux")]
-    if let Err(e) = crate::x11::activate() {
-        logln!("show_window: activation failed: {e:#}");
-        let _ = w.set_focus();
-    }
+    std::thread::spawn(move || {
+        if let Err(e) = crate::x11::activate() {
+            logln!("show_window: activation failed: {e:#}");
+            let _ = w.set_focus();
+        }
+    });
     #[cfg(not(target_os = "linux"))]
     let _ = w.set_focus();
 }
@@ -196,5 +200,17 @@ pub fn hide_on_close<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         }
         WindowEvent::Focused(f) => logln!("window: focused={f}"),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TEXTS;
+
+    /// `hidpilot app --language` accepts the same codes the app shows.
+    #[test]
+    fn cli_languages_match_the_app() {
+        let app: Vec<&str> = TEXTS.iter().map(|(c, _)| *c).collect();
+        assert_eq!(app, hidpilot::app_settings::LANGUAGES);
     }
 }

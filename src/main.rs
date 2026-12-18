@@ -91,6 +91,18 @@ enum Cmd {
     Daemon,
     /// Warn on the desktop when a device battery runs low (run as your user)
     Notify,
+    /// Show or change the Orbit app's settings (start with the computer, window at login, language)
+    App {
+        /// Start Orbit, in the tray, when you log in
+        #[arg(long, value_enum)]
+        autostart: Option<Toggle>,
+        /// Also open the window when it starts at login (off = tray only)
+        #[arg(long, value_enum)]
+        open_on_login: Option<Toggle>,
+        /// "auto" (system language) or a code such as pt-BR, en, de
+        #[arg(long)]
+        language: Option<String>,
+    },
     /// Button, gesture and thumb wheel actions (like Logi Options+)
     Remap {
         #[command(subcommand)]
@@ -368,6 +380,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Remap { cmd } => remap_cmd(cmd)?,
+        Cmd::App { autostart, open_on_login, language } => app_cmd(autostart, open_on_login, language)?,
     }
     Ok(())
 }
@@ -599,5 +612,44 @@ fn info(d: &mut Device) -> Result<()> {
     let list = d.feature_list()?;
     let ids: Vec<String> = list.iter().map(|(id, _)| format!("{id:04x}")).collect();
     println!("  features: {}", ids.join(" "));
+    Ok(())
+}
+
+fn app_cmd(autostart: Option<Toggle>, open_on_login: Option<Toggle>, language: Option<String>) -> Result<()> {
+    use hidpilot::app_settings::{self, LANGUAGES};
+    let mut s = app_settings::load();
+    let changing = autostart.is_some() || open_on_login.is_some() || language.is_some();
+    if let Some(t) = autostart {
+        s.autostart = t.on();
+    }
+    if let Some(t) = open_on_login {
+        s.open_on_login = t.on();
+    }
+    if let Some(l) = language {
+        let found = LANGUAGES.iter().find(|c| c.eq_ignore_ascii_case(&l));
+        s.language = match found {
+            Some(c) => c.to_string(),
+            None if l.eq_ignore_ascii_case("auto") => "auto".into(),
+            None => anyhow::bail!("unknown language {l:?}; use auto or one of: {}", LANGUAGES.join(", ")),
+        };
+    }
+    if changing {
+        // The login entry points at the app installed next to this program.
+        let gui = std::env::current_exe()
+            .ok()
+            .and_then(|p| Some(p.parent()?.join("hidpilot-gui")))
+            .filter(|p| p.exists())
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "hidpilot-gui".into());
+        app_settings::apply(&s, &gui)?;
+    }
+    let on = |b: bool| if b { "on" } else { "off" };
+    println!("autostart      {}", on(s.autostart));
+    println!("open-on-login  {}", on(s.open_on_login));
+    println!("language       {}", s.language);
+    println!("file           {}", app_settings::settings_path().display());
+    if changing {
+        println!("(the app reads these at its next start)");
+    }
     Ok(())
 }
