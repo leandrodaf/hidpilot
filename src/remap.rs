@@ -506,7 +506,16 @@ impl Output {
                 Ok(())
             }
             Action::Command(c) => {
-                std::process::Command::new("sh").arg("-c").arg(c).spawn().with_context(|| format!("run {c}"))?;
+                let mut child =
+                    std::process::Command::new("sh").arg("-c").arg(c).spawn().with_context(|| format!("run {c}"))?;
+                println!("remap: running `{c}` (pid {})", child.id());
+                // Wait on its own thread: no zombie left behind, and the log says how it ended.
+                let c = c.clone();
+                thread::spawn(move || match child.wait() {
+                    Ok(st) if st.success() => {}
+                    Ok(st) => eprintln!("remap: `{c}` ended with {st}"),
+                    Err(e) => eprintln!("remap: `{c}`: {e}"),
+                });
                 Ok(())
             }
             Action::None | Action::Default => Ok(()),
@@ -730,7 +739,13 @@ impl Worker {
     fn still_diverted(&mut self) -> bool {
         let Some(&cid) = self.diverted.iter().next() else { return true };
         match features::cid_reporting(&mut self.dev, cid) {
-            Ok(r) => r & report_flag::DIVERTED != 0,
+            Ok(r) => {
+                let on = r & report_flag::DIVERTED != 0;
+                if !on {
+                    println!("remap: {}: control {cid:04x} is no longer diverted", self.dev.name);
+                }
+                on
+            }
             Err(_) => true, // asleep or away; nothing to fix until it answers
         }
     }
@@ -761,6 +776,7 @@ impl Worker {
     fn handle(&mut self, r: &[u8], out: &mut Output) -> Result<()> {
         // Receiver: device (re)connected, 10 idx 41 ... with bit 6 of byte 4 clear.
         if r[0] == 0x10 && r[2] == 0x41 {
+            println!("remap: {}: connection notice {:02x?}", self.dev.name, &r[..r.len().min(7)]);
             if r.len() > 4 && r[4] & 0x40 == 0 {
                 thread::sleep(Duration::from_millis(300));
                 let p = self.profile.clone();
@@ -777,6 +793,12 @@ impl Worker {
             // divertedButtonsEvent: up to four control ids held right now.
             let now: BTreeSet<u16> =
                 r[4..12].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).filter(|c| *c != 0).collect();
+            println!(
+                "remap: {}: held {:04x?} -> {:?}",
+                self.dev.name,
+                now,
+                now.iter().map(|c| self.action_for(*c)).collect::<Vec<_>>()
+            );
             for cid in now.difference(&self.pressed).copied().collect::<Vec<_>>() {
                 if matches!(self.profile.buttons.get(&cid_key(cid)), Some(Binding::Gesture(_))) {
                     self.gesture = Some(GestureState { dx: 0, dy: 0, fired: false });
@@ -937,6 +959,7 @@ fn work(dev: Device, stop: Arc<AtomicBool>, out: Arc<Mutex<Output>>, app: Arc<Mu
             let p = profile_now(&w);
             if p != w.profile && w.pressed.is_empty() {
                 w.apply(p, false)?;
+                println!("remap: {}: profile changed, diverted {:04x?}", w.dev.name, w.diverted);
             }
             if w.last_check.elapsed() > RECHECK {
                 w.last_check = Instant::now();
