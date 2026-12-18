@@ -295,25 +295,16 @@ Settings live in `~/.config/hidpilot/buttons.toml` and are reloaded while the se
 Only buttons with an action in the profile of the focused app are diverted; the rest keep
 their normal behaviour, and stopping the service gives every button back.
 
-## Screenshots over games: `hidpilot-shot`
+## Screenshots over games
 
-`hidpilot-shot` freezes the screen and lets you select an area, on top of any window,
-games in full screen included: the selector never goes through the window manager, so
-the window in front keeps the focus and a game does not minimize.
-
-- Drag to select (Ctrl+A: the whole screen).
-- **Enter**, **Ctrl+C**, a double click or the check button copy it to the clipboard.
-- **Ctrl+S** / *Salvar* saves it in `~/Pictures/Capturas`; **Ctrl+Shift+S** / *Salvar como* asks where. Both also copy.
-- **Esc** or a right click cancels.
-
-`hidpilot-shot --full` copies the whole screen without the selector. Give it a key, for
-example the MX Mechanical Mini's Screenshot key (Fn+F8 with F1-F12 as function keys):
+For a screenshot key that works over full-screen games, use
+[shotx](https://github.com/leandrodaf/shotx). It selects an area without taking the
+focus from the game, and it is also a command line for AI agents. Bind it, for example
+to the MX Mechanical Mini's Screenshot key (Fn+F8 with F1-F12 as function keys):
 
 ```sh
-hidpilot remap set mechanical screenshot cmd:hidpilot-shot
+hidpilot remap set mechanical screenshot cmd:shotx
 ```
-
-X11 only (Flow needs X11 too).
 
 ## Supported HID++ features
 

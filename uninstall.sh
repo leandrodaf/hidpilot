@@ -18,7 +18,7 @@ for unit in hidpilot-flow hidpilot-remap hidpilot-notify; do
 done
 systemctl --user daemon-reload
 
-rm -f "$BIN/hidpilot" "$BIN/hidpilot-flow" "$BIN/hidpilot-gui" "$BIN/hidpilot-shot"
+rm -f "$BIN/hidpilot" "$BIN/hidpilot-flow" "$BIN/hidpilot-gui"
 rm -f "$HOME/.local/share/applications/hidpilot.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/hidpilot.svg"
 
