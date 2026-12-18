@@ -332,10 +332,11 @@ fn main() -> Result<()> {
         }
         Cmd::FnKeys { device, state } => {
             let mut d = open(&device)?;
+            // "on" = F1-F12 without Fn, i.e. Fn inversion off (see features::fn_inverted).
             if let Some(t) = state {
-                features::set_fn_inverted(&mut d, t.on())?;
+                features::set_fn_inverted(&mut d, !t.on())?;
             }
-            println!("F1-F12 without Fn: {}", on_off(features::fn_inverted(&mut d)?));
+            println!("F1-F12 without Fn: {}", on_off(!features::fn_inverted(&mut d)?));
         }
         Cmd::Host { device, number } => {
             let mut d = open(&device)?;

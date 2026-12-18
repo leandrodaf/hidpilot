@@ -213,7 +213,8 @@ fn hidpp_snapshot(dev: &mut Device) -> Value {
         );
     }
     if dev.has(f::K375S_FN_INVERSION) {
-        s.insert("fnKeys".into(), opt(feat::fn_inverted(dev)));
+        // The toggle reads "F1-F12 without Fn": the opposite of Fn inversion.
+        s.insert("fnKeys".into(), opt(feat::fn_inverted(dev).map(|inv| !inv)));
     }
     if dev.has(f::MULTIPLATFORM) {
         s.insert(
@@ -332,7 +333,7 @@ fn set(state: tauri::State<State>, id: String, key: String, value: Value) -> Res
                     "wheel.hires" => feat::set_wheel_flag(dev, feat::WHEEL_HIRES, as_bool(&value)?)?,
                     "wheel.invert" => feat::set_wheel_flag(dev, feat::WHEEL_INVERT, as_bool(&value)?)?,
                     "thumbwheelInvert" => feat::set_thumbwheel_inverted(dev, as_bool(&value)?)?,
-                    "fnKeys" => feat::set_fn_inverted(dev, as_bool(&value)?)?,
+                    "fnKeys" => feat::set_fn_inverted(dev, !as_bool(&value)?)?,
                     "platform" => {
                         feat::set_platform(dev, value.as_str().context("expected an OS name")?)?;
                     }

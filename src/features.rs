@@ -252,6 +252,9 @@ fn current_host_prefix(dev: &mut Device) -> u8 {
     dev.call(f::HOSTS_INFO, 0, &[]).map(|r| r[3]).unwrap_or(0xFF)
 }
 
+/// Fn inversion (0x40a3) as the device reports it: true = the F-row keys give their
+/// special function (Screenshot, volume...) without Fn and F1-F12 need Fn; false = F1-F12
+/// without Fn. Same meaning as Solaar's "Swap Fx function".
 pub fn fn_inverted(dev: &mut Device) -> Result<bool> {
     let host = current_host_prefix(dev);
     Ok(dev.call(f::K375S_FN_INVERSION, 0, &[host])?[1] & 0x01 != 0)
