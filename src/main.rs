@@ -424,7 +424,8 @@ fn remap_cmd(cmd: RemapCmd) -> Result<()> {
         RemapCmd::Buttons { device } => {
             let mut d = open(&device)?;
             for b in remap::buttons(&mut d)? {
-                println!("{}  {}{}", b.cid, b.name, if b.gestures { "  (gestures)" } else { "" });
+                let fkey = if b.fkey > 0 { format!("  (F{})", b.fkey) } else { String::new() };
+                println!("{}  {}{}{fkey}", b.cid, b.name, if b.gestures { "  (gestures)" } else { "" });
             }
         }
         RemapCmd::Actions => {

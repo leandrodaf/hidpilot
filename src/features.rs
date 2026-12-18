@@ -444,6 +444,8 @@ pub struct Control {
     pub divertable: bool,
     pub diverted: bool,
     pub raw_xy: bool,
+    /// Position on the F-key row (1 = F1 ... 12 = F12), 0 for keys elsewhere.
+    pub fkey: u8,
 }
 
 impl Control {
@@ -471,6 +473,7 @@ pub fn controls(dev: &mut Device) -> Result<Vec<Control>> {
             divertable: flags & key_flag::DIVERTABLE != 0,
             diverted: rep & report_flag::DIVERTED != 0,
             raw_xy: rep & report_flag::RAW_XY != 0,
+            fkey: r[5],
         });
     }
     Ok(out)

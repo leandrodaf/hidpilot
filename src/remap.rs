@@ -24,6 +24,8 @@ const SMARTSHIFT_BUTTON: u16 = 0x00C4;
 const GESTURE_DISTANCE: i32 = 50;
 /// Software id the service uses, so its replies do not mix with the CLI's or the GUI's.
 const SERVICE_SOFTWARE_ID: u8 = hidpp::software_id::REMAP;
+/// The Fn key: reported among the held controls while it is down.
+const FN_KEY: u16 = 0x0034;
 const RECHECK: Duration = Duration::from_secs(15);
 const FOCUS_POLL: Duration = Duration::from_millis(250);
 
@@ -266,6 +268,16 @@ pub mod key {
     pub const LEFTALT: u16 = 56;
     pub const SPACE: u16 = 57;
     pub const F4: u16 = 62;
+
+    /// Code of F1..F12 (1-based position on the F-key row).
+    pub fn f(n: u8) -> Option<u16> {
+        match n {
+            1..=10 => Some(58 + n as u16),
+            11 => Some(87),
+            12 => Some(88),
+            _ => None,
+        }
+    }
     pub const HOME: u16 = 102;
     pub const UP: u16 = 103;
     pub const PAGEUP: u16 = 104;
@@ -591,6 +603,12 @@ struct Worker {
     thumb_diverted: bool,
     profile: Profile,
     pressed: BTreeSet<u16>,
+    /// What each held control was given at press time, so its release matches.
+    held: HashMap<u16, Action>,
+    /// Keyboards: F-row position of each control (see `fkey_action`).
+    fkeys: HashMap<u16, u8>,
+    /// Keyboards: F1-F12 act as function keys without Fn (feature 0x40a3).
+    fn_inverted: bool,
     gesture: Option<GestureState>,
     thumb_acc: i32,
     thumb_step: i32,
@@ -633,11 +651,16 @@ impl Worker {
         let reprog = dev.feature_index(f::REPROG_CONTROLS_V4)?.context("no reprogrammable controls")?;
         let thumb = dev.feature_index(f::THUMB_WHEEL)?;
         let mut divertable = HashMap::new();
+        let mut fkeys = HashMap::new();
         for c in features::controls(&mut dev)? {
             if c.divertable {
                 divertable.insert(c.cid, c.supports_raw_xy());
             }
+            if c.fkey > 0 && !is_mouse {
+                fkeys.insert(c.cid, c.fkey);
+            }
         }
+        let fn_inverted = !is_mouse && features::fn_inverted(&mut dev).unwrap_or(false);
         // Diverted resolution of the thumb wheel; one action step per 1/8 of it.
         let thumb_step = match thumb {
             Some(_) => dev.call(f::THUMB_WHEEL, 0, &[]).map(|r| (u16::from_be_bytes([r[2], r[3]]) as i32 / 8).max(1)).unwrap_or(15),
@@ -655,6 +678,9 @@ impl Worker {
             thumb_diverted: false,
             profile: Profile::default(),
             pressed: BTreeSet::new(),
+            held: HashMap::new(),
+            fkeys,
+            fn_inverted,
             gesture: None,
             thumb_acc: 0,
             thumb_step,
@@ -750,6 +776,17 @@ impl Worker {
         }
     }
 
+    /// A diverted key on the F row reaches us whether Fn is held or not, so the layer is
+    /// decided here: the key's own function (the action) when its layer is active,
+    /// otherwise the plain F key. With F1-F12 as function keys (fn_inverted), the key's
+    /// own function is Fn+key; without, it is the key alone.
+    fn fkey_action(&self, cid: u16, held: &BTreeSet<u16>) -> Option<Action> {
+        let pos = *self.fkeys.get(&cid)?;
+        let fn_held = held.contains(&FN_KEY);
+        let special = if self.fn_inverted { fn_held } else { !fn_held };
+        if special { None } else { key::f(pos).map(|k| Action::Keys(vec![k])) }
+    }
+
     fn action_for(&self, cid: u16) -> Action {
         match self.profile.buttons.get(&cid_key(cid)) {
             Some(Binding::Action(a)) => match Action::parse(a) {
@@ -793,18 +830,15 @@ impl Worker {
             // divertedButtonsEvent: up to four control ids held right now.
             let now: BTreeSet<u16> =
                 r[4..12].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).filter(|c| *c != 0).collect();
-            println!(
-                "remap: {}: held {:04x?} -> {:?}",
-                self.dev.name,
-                now,
-                now.iter().map(|c| self.action_for(*c)).collect::<Vec<_>>()
-            );
+            println!("remap: {}: held {:04x?}", self.dev.name, now);
             for cid in now.difference(&self.pressed).copied().collect::<Vec<_>>() {
                 if matches!(self.profile.buttons.get(&cid_key(cid)), Some(Binding::Gesture(_))) {
                     self.gesture = Some(GestureState { dx: 0, dy: 0, fired: false });
                 } else {
-                    let a = self.action_for(cid);
+                    let a = self.fkey_action(cid, &now).unwrap_or_else(|| self.action_for(cid));
+                    println!("remap: {}: {} -> {a:?}", self.dev.name, cid_key(cid));
                     out.press(&a, Some(&mut self.dev))?;
+                    self.held.insert(cid, a);
                 }
             }
             for cid in self.pressed.difference(&now).copied().collect::<Vec<_>>() {
@@ -816,7 +850,8 @@ impl Worker {
                         }
                     }
                 } else {
-                    out.release(&self.action_for(cid))?;
+                    let a = self.held.remove(&cid).unwrap_or_else(|| self.action_for(cid));
+                    out.release(&a)?;
                 }
             }
             self.pressed = now;
@@ -963,6 +998,12 @@ fn work(dev: Device, stop: Arc<AtomicBool>, out: Arc<Mutex<Output>>, app: Arc<Mu
             }
             if w.last_check.elapsed() > RECHECK {
                 w.last_check = Instant::now();
+                // Fn+Esc on the keyboard toggles F1-F12 mode; follow it.
+                if !w.is_mouse && !w.fkeys.is_empty() {
+                    if let Ok(v) = features::fn_inverted(&mut w.dev) {
+                        w.fn_inverted = v;
+                    }
+                }
                 if !w.still_diverted() {
                     let p = w.profile.clone();
                     w.apply(p, true)?;
@@ -976,7 +1017,8 @@ fn work(dev: Device, stop: Arc<AtomicBool>, out: Arc<Mutex<Output>>, app: Arc<Mu
     {
         let mut o = out.lock().unwrap();
         for cid in std::mem::take(&mut w.pressed) {
-            let _ = o.release(&w.action_for(cid));
+            let a = w.held.remove(&cid).unwrap_or_else(|| w.action_for(cid));
+            let _ = o.release(&a);
         }
     }
     w.restore();
@@ -991,6 +1033,8 @@ pub struct ButtonInfo {
     pub cid: String,
     pub name: String,
     pub gestures: bool,
+    /// Position on the F-key row (1-12), 0 elsewhere.
+    pub fkey: u8,
 }
 
 /// Controls of a device that can be given an action.
@@ -1005,6 +1049,7 @@ pub fn buttons(dev: &mut Device) -> Result<Vec<ButtonInfo>> {
                 n => n.to_string(),
             },
             gestures: c.supports_raw_xy(),
+            fkey: c.fkey,
         })
         .collect())
 }
