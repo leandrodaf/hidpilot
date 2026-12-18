@@ -95,6 +95,7 @@ install_user_parts() {
     install -Dm755 target/release/hidpilot "$BIN/hidpilot"
     install -Dm755 target/release/hidpilot-flow "$BIN/hidpilot-flow"
     install -Dm755 target/release/hidpilot-gui "$BIN/hidpilot-gui"
+    install -Dm755 target/release/hidpilot-shot "$BIN/hidpilot-shot"
     install -Dm644 packaging/hidpilot.desktop "$APPS/hidpilot.desktop"
     install -Dm644 packaging/hidpilot.svg "$HICOLOR/scalable/apps/hidpilot.svg"
     for size in 48 64 128 256; do

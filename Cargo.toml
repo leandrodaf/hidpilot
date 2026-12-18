@@ -21,4 +21,4 @@ evdev = "0.13.2"
 x11rb = "0.14.0"
 
 [workspace]
-members = [".", "flow", "gui"]
+members = [".", "flow", "gui", "shot"]
