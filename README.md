@@ -197,7 +197,12 @@ hidpilot platform mechanical linux             # key layout (same as Fn+O / Fn+P
 hidpilot host master                           # Easy-Switch hosts
 hidpilot host master 2                         # switch to host 2
 hidpilot buttons master                        # reprogrammable buttons
+hidpilot app                                   # the Orbit app's settings
+hidpilot app --open-on-login off               # at login, tray only (the default)
+hidpilot app --autostart on --language pt-BR
 ```
+
+`hidpilot-gui --tray` starts the app in the tray without opening the window.
 
 Devices are picked by list number or by any part of their name.
 
@@ -289,6 +294,26 @@ hidpilot remap run
 Settings live in `~/.config/hidpilot/buttons.toml` and are reloaded while the service runs.
 Only buttons with an action in the profile of the focused app are diverted; the rest keep
 their normal behaviour, and stopping the service gives every button back.
+
+## Screenshots over games: `hidpilot-shot`
+
+`hidpilot-shot` freezes the screen and lets you select an area, on top of any window,
+games in full screen included: the selector never goes through the window manager, so
+the window in front keeps the focus and a game does not minimize.
+
+- Drag to select (Ctrl+A: the whole screen).
+- **Enter**, **Ctrl+C**, a double click or the check button copy it to the clipboard.
+- **Ctrl+S** / *Salvar* saves it in `~/Pictures/Capturas`; **Ctrl+Shift+S** / *Salvar como* asks where. Both also copy.
+- **Esc** or a right click cancels.
+
+`hidpilot-shot --full` copies the whole screen without the selector. Give it a key, for
+example the MX Mechanical Mini's Screenshot key (Fn+F8 with F1-F12 as function keys):
+
+```sh
+hidpilot remap set mechanical screenshot cmd:hidpilot-shot
+```
+
+X11 only (Flow needs X11 too).
 
 ## Supported HID++ features
 

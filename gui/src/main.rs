@@ -213,7 +213,8 @@ fn hidpp_snapshot(dev: &mut Device) -> Value {
         );
     }
     if dev.has(f::K375S_FN_INVERSION) {
-        s.insert("fnKeys".into(), opt(feat::fn_inverted(dev)));
+        // The toggle reads "F1-F12 without Fn": the opposite of Fn inversion.
+        s.insert("fnKeys".into(), opt(feat::fn_inverted(dev).map(|inv| !inv)));
     }
     if dev.has(f::MULTIPLATFORM) {
         s.insert(
@@ -332,7 +333,7 @@ fn set(state: tauri::State<State>, id: String, key: String, value: Value) -> Res
                     "wheel.hires" => feat::set_wheel_flag(dev, feat::WHEEL_HIRES, as_bool(&value)?)?,
                     "wheel.invert" => feat::set_wheel_flag(dev, feat::WHEEL_INVERT, as_bool(&value)?)?,
                     "thumbwheelInvert" => feat::set_thumbwheel_inverted(dev, as_bool(&value)?)?,
-                    "fnKeys" => feat::set_fn_inverted(dev, as_bool(&value)?)?,
+                    "fnKeys" => feat::set_fn_inverted(dev, !as_bool(&value)?)?,
                     "platform" => {
                         feat::set_platform(dev, value.as_str().context("expected an OS name")?)?;
                     }
@@ -623,62 +624,16 @@ fn layout_set(id: String) -> Result<Value, String> {
 
 // ---------- app settings: start with the computer, open the window at login, language ----------
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[serde(default)]
-struct AppSettings {
-    /// Start hidpilot when the user logs in (in the tray).
-    autostart: bool,
-    /// Also show the window when started at login; off = tray only.
-    open_on_login: bool,
-    /// UI language code (see gui/ui/i18n.js), or "auto" to follow the system.
-    language: String,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        AppSettings { autostart: true, open_on_login: true, language: "auto".into() }
-    }
-}
-
-fn config_home() -> std::path::PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
-        .unwrap_or_default()
-}
-
-fn settings_path() -> std::path::PathBuf {
-    config_home().join("hidpilot/app.toml")
-}
-
-fn autostart_path() -> std::path::PathBuf {
-    config_home().join("autostart/hidpilot.desktop")
-}
+use hidpilot::app_settings::{self, AppSettings};
 
 fn load_settings() -> AppSettings {
-    std::fs::read_to_string(settings_path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+    app_settings::load()
 }
 
 /// Writes the settings and makes the login entry match them.
 fn apply_settings(s: AppSettings) -> Result<()> {
-    let p = settings_path();
-    std::fs::create_dir_all(p.parent().unwrap())?;
-    std::fs::write(&p, toml::to_string(&s)?)?;
-    let entry = autostart_path();
-    if s.autostart {
-        std::fs::create_dir_all(entry.parent().unwrap())?;
-        // Full path: at login ~/.local/bin may not be on PATH yet.
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "hidpilot-gui".into());
-        std::fs::write(
-            &entry,
-            format!(
-                "[Desktop Entry]\nType=Application\nName=Orbit\nComment=Logitech devices in the tray\n\
-                 Exec=\"{exe}\" --login\nIcon=hidpilot\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
-            ),
-        )?;
-    } else if entry.exists() {
-        std::fs::remove_file(&entry)?;
-    }
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "hidpilot-gui".into());
+    app_settings::apply(&s, &exe)?;
     logln!("settings: autostart={} open_on_login={} language={}", s.autostart, s.open_on_login, s.language);
     Ok(())
 }
@@ -739,23 +694,29 @@ fn main() {
                 }
             }
             // Started at login with "open the window" off: stay in the tray.
+            // `--tray` does the same on demand (e.g. `hidpilot-gui --tray` from a script).
             let at_login = std::env::args().any(|a| a == "--login");
-            if !(at_login && !load_settings().open_on_login) {
+            let tray_only = std::env::args().any(|a| a == "--tray");
+            let show = !tray_only && !(at_login && !load_settings().open_on_login);
+            if show {
                 if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
                     let _ = w.show();
                 }
             } else {
-                logln!("started at login: staying in the tray");
+                logln!("started {}: staying in the tray", if at_login { "at login" } else { "with --tray" });
             }
             if let Err(e) = tray::install(app.handle(), &load_settings().language) {
                 logln!("tray: failed to install: {e}");
             }
-            // Report how the window manager received the first window.
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                #[cfg(target_os = "linux")]
-                x11::log_state("startup");
-            });
+            // Report how the window manager received the first window. A window that was
+            // never shown has nothing on the X server yet, so there is nothing to report.
+            if show {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    #[cfg(target_os = "linux")]
+                    x11::log_state("startup");
+                });
+            }
             Ok(())
         })
         .on_window_event(tray::hide_on_close)

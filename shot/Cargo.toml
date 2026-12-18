@@ -1,0 +1,16 @@
+[package]
+name = "hidpilot-shot"
+version = "1.0.1"
+description = "Screenshot of a selected area on X11 that never takes focus from the window in front"
+license = "MIT"
+edition = "2024"
+
+[[bin]]
+name = "hidpilot-shot"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+png = "0.17"
+x11rb = "0.14"

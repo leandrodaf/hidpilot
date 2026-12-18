@@ -50,7 +50,11 @@ fn own_windows(conn: &RustConnection, root: Window) -> Result<Vec<Window>> {
     Ok(out)
 }
 
-/// Our main window: the mapped-or-not top level that carries a title.
+/// Title of the main window (tauri.conf.json). "hidpilot" was the title before the app
+/// became Orbit; looking for it alone is what made every lookup fail.
+const TITLES: [&[u8]; 2] = [b"Orbit", b"hidpilot"];
+
+/// Our main window: the mapped-or-not top level that carries the app's title.
 fn main_window(conn: &RustConnection, root: Window) -> Result<Window> {
     let name_atom = atom(conn, "_NET_WM_NAME")?;
     let utf8 = atom(conn, "UTF8_STRING")?;
@@ -60,7 +64,7 @@ fn main_window(conn: &RustConnection, root: Window) -> Result<Window> {
             conn.get_property(false, w, name_atom, utf8, 0, 64)
                 .ok()
                 .and_then(|c| c.reply().ok())
-                .is_some_and(|r| r.value == b"hidpilot")
+                .is_some_and(|r| TITLES.contains(&r.value.as_slice()))
         })
         .context("main window not found on the X server")
 }
@@ -126,7 +130,19 @@ pub fn log_state(context: &str) {
 pub fn activate() -> Result<()> {
     let (conn, screen) = x11rb::connect(None).context("no X connection")?;
     let root = conn.setup().roots[screen].root;
-    let w = main_window(&conn, root)?;
+    // A window that was never shown (the app started in the tray) only reaches the X
+    // server once GTK maps it, a moment after show(); wait for it.
+    let mut tries = 0;
+    let w = loop {
+        match main_window(&conn, root) {
+            Ok(w) => break w,
+            Err(_) if tries < 40 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => return Err(e),
+        }
+    };
     logln!("activate: before {}", describe(&conn, w));
     let time = server_time(&conn, root)?;
     let active = atom(&conn, "_NET_ACTIVE_WINDOW")?;

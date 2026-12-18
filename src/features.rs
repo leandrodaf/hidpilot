@@ -252,6 +252,9 @@ fn current_host_prefix(dev: &mut Device) -> u8 {
     dev.call(f::HOSTS_INFO, 0, &[]).map(|r| r[3]).unwrap_or(0xFF)
 }
 
+/// Fn inversion (0x40a3) as the device reports it: true = the F-row keys give their
+/// special function (Screenshot, volume...) without Fn and F1-F12 need Fn; false = F1-F12
+/// without Fn. Same meaning as Solaar's "Swap Fx function".
 pub fn fn_inverted(dev: &mut Device) -> Result<bool> {
     let host = current_host_prefix(dev);
     Ok(dev.call(f::K375S_FN_INVERSION, 0, &[host])?[1] & 0x01 != 0)
@@ -444,6 +447,8 @@ pub struct Control {
     pub divertable: bool,
     pub diverted: bool,
     pub raw_xy: bool,
+    /// Position on the F-key row (1 = F1 ... 12 = F12), 0 for keys elsewhere.
+    pub fkey: u8,
 }
 
 impl Control {
@@ -471,6 +476,7 @@ pub fn controls(dev: &mut Device) -> Result<Vec<Control>> {
             divertable: flags & key_flag::DIVERTABLE != 0,
             diverted: rep & report_flag::DIVERTED != 0,
             raw_xy: rep & report_flag::RAW_XY != 0,
+            fkey: r[5],
         });
     }
     Ok(out)

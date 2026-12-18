@@ -266,6 +266,7 @@ pub mod key {
     pub const LEFTALT: u16 = 56;
     pub const SPACE: u16 = 57;
     pub const F4: u16 = 62;
+
     pub const HOME: u16 = 102;
     pub const UP: u16 = 103;
     pub const PAGEUP: u16 = 104;
@@ -506,7 +507,16 @@ impl Output {
                 Ok(())
             }
             Action::Command(c) => {
-                std::process::Command::new("sh").arg("-c").arg(c).spawn().with_context(|| format!("run {c}"))?;
+                let mut child =
+                    std::process::Command::new("sh").arg("-c").arg(c).spawn().with_context(|| format!("run {c}"))?;
+                println!("remap: running `{c}` (pid {})", child.id());
+                // Wait on its own thread: no zombie left behind, and the log says how it ended.
+                let c = c.clone();
+                thread::spawn(move || match child.wait() {
+                    Ok(st) if st.success() => {}
+                    Ok(st) => eprintln!("remap: `{c}` ended with {st}"),
+                    Err(e) => eprintln!("remap: `{c}`: {e}"),
+                });
                 Ok(())
             }
             Action::None | Action::Default => Ok(()),
@@ -582,6 +592,8 @@ struct Worker {
     thumb_diverted: bool,
     profile: Profile,
     pressed: BTreeSet<u16>,
+    /// What each held control was given at press time, so its release matches.
+    held: HashMap<u16, Action>,
     gesture: Option<GestureState>,
     thumb_acc: i32,
     thumb_step: i32,
@@ -646,6 +658,7 @@ impl Worker {
             thumb_diverted: false,
             profile: Profile::default(),
             pressed: BTreeSet::new(),
+            held: HashMap::new(),
             gesture: None,
             thumb_acc: 0,
             thumb_step,
@@ -730,7 +743,13 @@ impl Worker {
     fn still_diverted(&mut self) -> bool {
         let Some(&cid) = self.diverted.iter().next() else { return true };
         match features::cid_reporting(&mut self.dev, cid) {
-            Ok(r) => r & report_flag::DIVERTED != 0,
+            Ok(r) => {
+                let on = r & report_flag::DIVERTED != 0;
+                if !on {
+                    println!("remap: {}: control {cid:04x} is no longer diverted", self.dev.name);
+                }
+                on
+            }
             Err(_) => true, // asleep or away; nothing to fix until it answers
         }
     }
@@ -761,6 +780,7 @@ impl Worker {
     fn handle(&mut self, r: &[u8], out: &mut Output) -> Result<()> {
         // Receiver: device (re)connected, 10 idx 41 ... with bit 6 of byte 4 clear.
         if r[0] == 0x10 && r[2] == 0x41 {
+            println!("remap: {}: connection notice {:02x?}", self.dev.name, &r[..r.len().min(7)]);
             if r.len() > 4 && r[4] & 0x40 == 0 {
                 thread::sleep(Duration::from_millis(300));
                 let p = self.profile.clone();
@@ -777,12 +797,15 @@ impl Worker {
             // divertedButtonsEvent: up to four control ids held right now.
             let now: BTreeSet<u16> =
                 r[4..12].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).filter(|c| *c != 0).collect();
+            println!("remap: {}: held {:04x?}", self.dev.name, now);
             for cid in now.difference(&self.pressed).copied().collect::<Vec<_>>() {
                 if matches!(self.profile.buttons.get(&cid_key(cid)), Some(Binding::Gesture(_))) {
                     self.gesture = Some(GestureState { dx: 0, dy: 0, fired: false });
                 } else {
                     let a = self.action_for(cid);
+                    println!("remap: {}: {} -> {a:?}", self.dev.name, cid_key(cid));
                     out.press(&a, Some(&mut self.dev))?;
+                    self.held.insert(cid, a);
                 }
             }
             for cid in self.pressed.difference(&now).copied().collect::<Vec<_>>() {
@@ -794,7 +817,8 @@ impl Worker {
                         }
                     }
                 } else {
-                    out.release(&self.action_for(cid))?;
+                    let a = self.held.remove(&cid).unwrap_or_else(|| self.action_for(cid));
+                    out.release(&a)?;
                 }
             }
             self.pressed = now;
@@ -937,6 +961,7 @@ fn work(dev: Device, stop: Arc<AtomicBool>, out: Arc<Mutex<Output>>, app: Arc<Mu
             let p = profile_now(&w);
             if p != w.profile && w.pressed.is_empty() {
                 w.apply(p, false)?;
+                println!("remap: {}: profile changed, diverted {:04x?}", w.dev.name, w.diverted);
             }
             if w.last_check.elapsed() > RECHECK {
                 w.last_check = Instant::now();
@@ -953,7 +978,8 @@ fn work(dev: Device, stop: Arc<AtomicBool>, out: Arc<Mutex<Output>>, app: Arc<Mu
     {
         let mut o = out.lock().unwrap();
         for cid in std::mem::take(&mut w.pressed) {
-            let _ = o.release(&w.action_for(cid));
+            let a = w.held.remove(&cid).unwrap_or_else(|| w.action_for(cid));
+            let _ = o.release(&a);
         }
     }
     w.restore();
@@ -968,6 +994,8 @@ pub struct ButtonInfo {
     pub cid: String,
     pub name: String,
     pub gestures: bool,
+    /// Position on the F-key row (1-12), 0 elsewhere.
+    pub fkey: u8,
 }
 
 /// Controls of a device that can be given an action.
@@ -982,6 +1010,7 @@ pub fn buttons(dev: &mut Device) -> Result<Vec<ButtonInfo>> {
                 n => n.to_string(),
             },
             gestures: c.supports_raw_xy(),
+            fkey: c.fkey,
         })
         .collect())
 }
